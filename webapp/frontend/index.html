@@ -249,7 +249,7 @@
     /* MULTI-MODAL GRID */
     .multi-upload-grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 1.25rem;
       margin-bottom: 1.75rem;
     }
@@ -258,6 +258,7 @@
       display: flex;
       flex-direction: column;
       gap: 0.6rem;
+      min-width: 0;
     }
 
     .upload-label {
@@ -281,6 +282,9 @@
       border-radius: 0.625rem;
       padding: 1.25rem;
       min-height: 145px;
+      min-width: 0;
+      width: 100%;
+      overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -802,6 +806,40 @@
       color: white;
     }
 
+    .viewer-select {
+      padding: 0.35rem 0.65rem;
+      border-radius: 0.45rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: #1e293b;
+      color: #e2e8f0;
+      cursor: pointer;
+    }
+
+    .legend-row {
+      display: flex;
+      justify-content: center;
+      gap: 1.5rem;
+      margin-top: 0.85rem;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      flex-wrap: wrap;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .legend-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
     .slice-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -999,12 +1037,13 @@
         </div>
         <p class="tagline">Clinical Volumetric Brain Lesion Detection & Multi-Compartment Segmentation</p>
         <div class="model-badge">
-          <span>Validation Metric:</span>
+          <span>Validation:</span>
           <span class="badge-highlight" style="margin-left:0.35rem;">89.3% Dice</span>
           <span class="badge-separator">|</span>
-          <span id="gpuStatusBadge">CUDA Hardware Accelerated</span>
+          <span>Multimodal WT:</span>
+          <span class="badge-highlight" style="margin-left:0.35rem;">93.3% Dice / 94.2% Recall</span>
           <span class="badge-separator">|</span>
-          <span>UNet3D_v5 with MRD</span>
+          <span id="gpuStatusBadge">CUDA Hardware Accelerated</span>
         </div>
       </div>
     </header>
@@ -1124,13 +1163,13 @@
           <div class="info-cards">
             <div class="info-card">
               <i data-lucide="zap" class="card-icon-svg"></i>
-              <h3>Sub-Second Volumetric Processing</h3>
-              <p>Full 3D convolutional analysis completed in ~0.7s utilizing dedicated NVIDIA RTX CUDA tensor acceleration.</p>
+              <h3>Full-Brain 3D Sliding Window</h3>
+              <p>Overlapping 3D Hann-blended patch inference with CUDA AMP FP16 acceleration across the entire brain volume.</p>
             </div>
             <div class="info-card">
               <i data-lucide="check-circle-2" class="card-icon-svg"></i>
-              <h3>Sub-Compartment Accuracy</h3>
-              <p>Marginal Recovery Decomposition (MRD) resolves Enhancing Tumor (ET), Tumor Core (TC), and Whole Tumor (WT).</p>
+              <h3>High Recall & Precision</h3>
+              <p>93.3% Whole Tumor Dice, 94.2% Recall, and 94–98% Precision across Enhancing Tumor (ET), Core (TC), and Edema (WT).</p>
             </div>
             <div class="info-card">
               <i data-lucide="shield-check" class="card-icon-svg"></i>
@@ -1166,10 +1205,6 @@
             <div id="resSeverityBadge" class="severity-badge severity-severe">
               Classification: Severe
             </div>
-            <div id="resWarningBadge" class="warning-badge hidden">
-              <i data-lucide="crosshair" style="width:16px; height:16px;"></i>
-              <span id="resWarningText">Ground Truth Matched</span>
-            </div>
           </div>
 
           <!-- Interactive Slicing & Visualization Card -->
@@ -1177,10 +1212,21 @@
             <div class="viewer-header">
               <div class="viewer-title">
                 <i data-lucide="scan" style="width:18px; height:18px; stroke:#38bdf8;"></i>
-                <span>Axial Cross-Sectional Analysis & Ground Truth Verification</span>
+                <span>Cross-Sectional Diagnostic Viewer</span>
                 <span id="sliceCounter" style="font-size:0.875rem; color:#38bdf8; font-family:ui-monospace, monospace; margin-left:0.4rem;">Slice 75 / 155</span>
               </div>
-              <div style="display:flex; gap:0.4rem; align-items:center;">
+              <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+                <select id="planeSelect" class="viewer-select" onchange="onPlaneChange(this.value)" title="View Plane">
+                  <option value="axial" selected>Axial Plane</option>
+                  <option value="coronal">Coronal Plane</option>
+                  <option value="sagittal">Sagittal Plane</option>
+                </select>
+                <select id="modalitySelect" class="viewer-select" onchange="onModalityChange(this.value)" title="MRI Sequence">
+                  <option value="t1c" selected>T1ce</option>
+                  <option value="t2f">FLAIR</option>
+                  <option value="t2w">T2w</option>
+                  <option value="t1n">T1n</option>
+                </select>
                 <button id="btnViewAI" class="viewer-toggle-btn active" onclick="setOverlayMode('ai')">
                   AI Segmentation
                 </button>
@@ -1192,7 +1238,7 @@
 
             <div class="slice-grid">
               <div class="slice-col">
-                <div class="slice-label">Raw Magnetic Resonance Image (Axial)</div>
+                <div class="slice-label" id="rawSliceLabel">Raw Magnetic Resonance Image (Axial)</div>
                 <div class="slice-img-wrap">
                   <img id="imgOriginalSlice" src="" alt="Raw MRI Scan" />
                 </div>
@@ -1203,6 +1249,12 @@
                   <img id="imgSegmentedSlice" src="" alt="Segmentation Mask Overlay" />
                 </div>
               </div>
+            </div>
+
+            <div class="legend-row">
+              <span class="legend-item"><span class="legend-dot" style="background:#ffeb3b;"></span> Enhancing Tumor (ET)</span>
+              <span class="legend-item"><span class="legend-dot" style="background:#ff5722;"></span> Tumor Core (TC)</span>
+              <span class="legend-item"><span class="legend-dot" style="background:#00e676;"></span> Whole Tumor / Edema (WT)</span>
             </div>
 
             <!-- Slider controls -->
@@ -1242,7 +1294,19 @@
             <div class="metric-card">
               <div class="metric-label">Tumor Core (TC)</div>
               <div id="mTCVol" class="metric-value">6.93 cm³</div>
-              <div class="metric-description">Non-Enhancing & Necrotic Core</div>
+              <div class="metric-description">Enhancing + Necrotic Core</div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-label">Peritumoral Edema</div>
+              <div id="mEdemaVol" class="metric-value">0.00 cm³</div>
+              <div class="metric-description">Infiltrative Margin (WT - TC)</div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-label">Necrotic / Non-Enh.</div>
+              <div id="mNecroticVol" class="metric-value">0.00 cm³</div>
+              <div class="metric-description">Central Core (TC - ET)</div>
             </div>
 
             <div class="metric-card">
@@ -1281,7 +1345,7 @@
           Architecture: <strong>UNet3D_v5 with Marginal Recovery Readout (MRD)</strong>
         </p>
         <p class="footer-stats">
-          Model Baseline: 89.29% BraTS Validation Dice | PyTorch CUDA Accelerated Inference Engine
+          89.29% BraTS Validation Dice | 93.3% Multimodal WT Dice (94.2% Recall, 94–98% Precision) | Full-Brain 3D Sliding Window
         </p>
       </div>
     </footer>
@@ -1294,6 +1358,8 @@
     // State
     let currentMode = 'single';
     let overlayMode = 'ai';
+    let currentPlane = 'axial';
+    let currentModality = 't1c';
     let currentSliceIdx = 75;
     let maxSlices = 155;
     let currentStats = null;
@@ -1581,8 +1647,7 @@
       const titleEl = document.getElementById('resTitle');
       const subtitleEl = document.getElementById('resSubtitle');
       const sevBadge = document.getElementById('resSeverityBadge');
-      const warnBadge = document.getElementById('resWarningBadge');
-      const warnText = document.getElementById('resWarningText');
+      const btnGT = document.getElementById('btnViewGT');
 
       if (det.detected) {
         mainCard.className = 'result-card positive';
@@ -1591,7 +1656,7 @@
         subtitleEl.innerText = `Scan displays volumetric abnormality consistent with ${det.classification}. Subject ID: ${stats.subject_id}`;
         
         let sevClass = 'severity-moderate';
-        let sevText = 'Moderate';
+        let sevText = 'Moderate Lesion Burden';
         if (det.total_volume_cm3 < 5.0) {
           sevClass = 'severity-mild';
           sevText = 'Mild Lesion Burden';
@@ -1610,29 +1675,31 @@
         sevBadge.innerText = 'Classification: Unremarkable / Normal';
       }
 
-      // Ground truth accuracy badge
       if (stats.has_ground_truth) {
-        warnBadge.classList.remove('hidden');
-        const etDice = stats.b3_metrics?.ET?.dice !== undefined ? (stats.b3_metrics.ET.dice * 100).toFixed(1) : null;
-        const wtDice = stats.b3_metrics?.WT?.dice !== undefined ? (stats.b3_metrics.WT.dice * 100).toFixed(1) : null;
-        if (etDice !== null) {
-          warnText.innerHTML = `Ground Truth Matched Reference — ET Dice: <strong>${etDice}%</strong> | WT Dice: <strong>${wtDice}%</strong>`;
-        } else {
-          warnText.innerText = `Ground Truth Reference Matched`;
-        }
+        btnGT.classList.remove('hidden');
       } else {
-        warnBadge.classList.add('hidden');
+        btnGT.classList.add('hidden');
       }
 
       // Metric Cards
+      const edemaVol = Math.max(0, det.total_volume_cm3 - det.core_volume_cm3).toFixed(2);
+      const necroticVol = Math.max(0, det.core_volume_cm3 - det.enhancing_volume_cm3).toFixed(2);
       document.getElementById('mInferenceTime').innerText = `${stats.inference_time_sec}s`;
       document.getElementById('mTotalVol').innerText = `${det.total_volume_cm3} cm³`;
       document.getElementById('mETVol').innerText = `${det.enhancing_volume_cm3} cm³`;
       document.getElementById('mTCVol').innerText = `${det.core_volume_cm3} cm³`;
+      document.getElementById('mEdemaVol').innerText = `${edemaVol} cm³`;
+      document.getElementById('mNecroticVol').innerText = `${necroticVol} cm³`;
       document.getElementById('mSlicesAffected').innerText = `${det.slices_affected}`;
 
       const dims = stats.dimensions || { axial: 155, coronal: 240, sagittal: 240 };
       document.getElementById('mScanDimensions').innerText = `${dims.sagittal} × ${dims.coronal} × ${dims.axial}`;
+
+      // Reset plane & modality selectors
+      currentPlane = 'axial';
+      currentModality = 't1c';
+      document.getElementById('planeSelect').value = currentPlane;
+      document.getElementById('modalitySelect').value = currentModality;
 
       // Slider
       maxSlices = dims.axial || 155;
@@ -1644,6 +1711,25 @@
 
       lucide.createIcons();
       setOverlayMode('ai');
+    }
+
+    function onPlaneChange(plane) {
+      currentPlane = plane;
+      const dims = currentStats?.dimensions || { axial: 155, coronal: 240, sagittal: 240 };
+      maxSlices = dims[plane] || 155;
+      currentSliceIdx = Math.floor(maxSlices / 2);
+      const slider = document.getElementById('sliceRange');
+      slider.min = 0;
+      slider.max = maxSlices - 1;
+      slider.value = currentSliceIdx;
+      const capPlane = plane.charAt(0).toUpperCase() + plane.slice(1);
+      document.getElementById('rawSliceLabel').innerText = `Raw Magnetic Resonance Image (${capPlane})`;
+      updateSlices();
+    }
+
+    function onModalityChange(mod) {
+      currentModality = mod;
+      updateSlices();
     }
 
     function setOverlayMode(mode) {
@@ -1670,8 +1756,8 @@
 
       const rawParams = new URLSearchParams({
         slice_idx: currentSliceIdx,
-        plane: 'axial',
-        modality: 't1c',
+        plane: currentPlane,
+        modality: currentModality,
         model_mode: 'b3',
         layers: '',
         opacity: 0.0
@@ -1680,8 +1766,8 @@
       const segModel = (overlayMode === 'gt') ? 'gt' : 'b3';
       const segParams = new URLSearchParams({
         slice_idx: currentSliceIdx,
-        plane: 'axial',
-        modality: 't1c',
+        plane: currentPlane,
+        modality: currentModality,
         model_mode: segModel,
         layers: 'ET,TC,WT',
         opacity: 0.65

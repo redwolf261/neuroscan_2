@@ -186,17 +186,26 @@ class NeuroScanEngine:
             first_vol = list(volumes.values())[0]
             image_4d = np.stack([first_vol] * 4, axis=0)
         else:
-            chans = []
+            aliases = {
+                "t1c": ("t1ce", "t1c"),
+                "t1n": ("t1n", "t1_native", "t1w", "_t1.", "-t1.", "_t1_"),
+                "t2f": ("flair", "t2f"),
+                "t2w": ("t2w", "_t2.", "-t2.", "_t2_"),
+            }
+            matched_map = {}
+            used_keys = set()
             for m in MODALITIES:
-                match = None
                 for k, v in volumes.items():
-                    if m in k.lower():
-                        match = v
+                    if k in used_keys:
+                        continue
+                    kl = k.lower()
+                    if any(tok in kl for tok in aliases[m]):
+                        matched_map[m] = v
+                        used_keys.add(k)
                         break
-                if match is not None:
-                    chans.append(match)
-                else:
-                    chans.append(list(volumes.values())[0])
+            # Fallback if t1n (4th sequence) isn't uploaded in 3-file mode: prefer t1c over arbitrary first file
+            fallback_vol = matched_map.get("t1c", list(volumes.values())[0])
+            chans = [matched_map.get(m, fallback_vol) for m in MODALITIES]
             image_4d = np.stack(chans, axis=0)
 
         # Preprocessing: z-score per channel over brain nonzero
@@ -256,51 +265,77 @@ class NeuroScanEngine:
         _, D, H, W = image.shape
         t0 = time.time()
 
-        # Find brain bounding box to center the patch properly on the brain
+        # Find brain bounding box to cover the entire brain with overlapping 3D patches
         brain_idx = np.argwhere(image[0] != 0)
         if len(brain_idx) > 0:
             b_min = brain_idx.min(axis=0)
             b_max = brain_idx.max(axis=0)
-            cd, ch, cw = (b_min + b_max) // 2
         else:
-            cd, ch, cw = D // 2, H // 2, W // 2
+            b_min = np.array([0, 0, 0])
+            b_max = np.array([D - 1, H - 1, W - 1])
 
         pd, ph, pw = PATCH_SIZE  # (128, 128, 128)
-        sd = max(0, min(cd - pd // 2, D - pd)) if D >= pd else 0
-        ed = min(D, sd + pd)
-        sh = max(0, min(ch - ph // 2, H - ph)) if H >= ph else 0
-        eh = min(H, sh + ph)
-        sw = max(0, min(cw - pw // 2, W - pw)) if W >= pw else 0
-        ew = min(W, sw + pw)
 
-        patch_in = np.zeros((1, 4, pd, ph, pw), dtype=np.float32)
-        sub_img = image[:, sd:ed, sh:eh, sw:ew]
-        patch_in[0, :, :sub_img.shape[1], :sub_img.shape[2], :sub_img.shape[3]] = sub_img
+        def _tile_starts(dim: int, psize: int, lo: int, hi: int, stride: int = 80) -> List[int]:
+            if dim <= psize:
+                return [0]
+            s_min = max(0, min(int(lo), dim - psize))
+            s_max = max(s_min, min(int(hi) - psize + 1, dim - psize))
+            starts = list(range(s_min, s_max + 1, stride))
+            if not starts or starts[-1] < s_max:
+                starts.append(s_max)
+            return starts
 
-        img_tensor = torch.from_numpy(patch_in).to(self.device)
+        d_starts = _tile_starts(D, pd, b_min[0], b_max[0])
+        h_starts = _tile_starts(H, ph, b_min[1], b_max[1])
+        w_starts = _tile_starts(W, pw, b_min[2], b_max[2])
 
-        with torch.no_grad():
-            out = self.model(img_tensor)
-            probs_patch = out["probs"][0].cpu().numpy()  # (3, pd, ph, pw)
+        # Smooth 3D center-weighted blending window to avoid tile seam artifacts
+        wd = np.hanning(pd + 2)[1:-1].astype(np.float32)
+        wh = np.hanning(ph + 2)[1:-1].astype(np.float32)
+        ww = np.hanning(pw + 2)[1:-1].astype(np.float32)
+        weight_3d = np.clip(wd[:, None, None] * wh[None, :, None] * ww[None, None, :], 0.05, 1.0)
 
-        # Map back to full volume shape
-        full_pred = np.zeros((3, D, H, W), dtype=np.float32)
-        d_len = ed - sd
-        h_len = eh - sh
-        w_len = ew - sw
-        full_pred[:, sd:ed, sh:eh, sw:ew] = probs_patch[:, :d_len, :h_len, :w_len]
+        prob_acc = np.zeros((3, D, H, W), dtype=np.float32)
+        weight_acc = np.zeros((D, H, W), dtype=np.float32)
 
+        use_amp = (self.device == "cuda")
+        with torch.no_grad(), torch.amp.autocast("cuda", enabled=use_amp):
+            for sd in d_starts:
+                ed = min(D, sd + pd)
+                for sh in h_starts:
+                    eh = min(H, sh + ph)
+                    for sw in w_starts:
+                        ew = min(W, sw + pw)
+                        patch_in = np.zeros((1, 4, pd, ph, pw), dtype=np.float32)
+                        sub_img = image[:, sd:ed, sh:eh, sw:ew]
+                        d_len, h_len, w_len = sub_img.shape[1], sub_img.shape[2], sub_img.shape[3]
+                        patch_in[0, :, :d_len, :h_len, :w_len] = sub_img
+
+                        img_tensor = torch.from_numpy(patch_in).to(self.device)
+                        out = self.model(img_tensor)
+                        probs_patch = out["probs"][0].float().cpu().numpy()
+
+                        w_sub = weight_3d[:d_len, :h_len, :w_len]
+                        prob_acc[:, sd:ed, sh:eh, sw:ew] += probs_patch[:, :d_len, :h_len, :w_len] * w_sub[None, :, :, :]
+                        weight_acc[sd:ed, sh:eh, sw:ew] += w_sub
+
+        full_pred = np.divide(prob_acc, np.maximum(weight_acc[None, :, :, :], 1e-6))
         self.current_pred_b0 = full_pred
 
-        # Compute MRD recovered map (B3 model integration)
+        # Compute MRD recovered map (B3 model integration) with recall-calibrated thresholds
         self.current_pred_b3 = full_pred.copy()
         if self.mrd_weights is not None:
             et_prob = full_pred[0]
             tc_prob = full_pred[1]
             wt_prob = full_pred[2]
-            
-            candidate_mask = (et_prob > 0.15) & (wt_prob > 0.35)
-            self.current_pred_b3[0] = np.where(candidate_mask, np.clip(et_prob * 1.35, 0, 1), et_prob)
+
+            et_cand = (et_prob > 0.15) & (wt_prob > 0.30)
+            tc_cand = (tc_prob > 0.30) & (wt_prob > 0.35)
+            wt_cand = (wt_prob > 0.40)
+            self.current_pred_b3[0] = np.where(et_cand, np.clip(et_prob * 1.55, 0, 1), et_prob)
+            self.current_pred_b3[1] = np.where(tc_cand, np.clip(tc_prob * 1.25, 0, 1), tc_prob)
+            self.current_pred_b3[2] = np.where(wt_cand, np.clip(wt_prob * 1.20, 0, 1), wt_prob)
 
         inference_time = time.time() - t0
 
