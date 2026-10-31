@@ -67,11 +67,40 @@ pip install torch fastapi uvicorn nibabel numpy scipy pillow requests python-mul
 
 ### 3. Restore Binary Artifacts from Google Drive
 Download your backed-up weights and MRI test data from Google Drive and place them at these exact paths:
-- **Model checkpoint:** `experiments/exp_e12_eggo_m/e131/runs/E131_v5control_seed0/checkpoints/best.pth`
-- **MRD readout cache:** `novelty/pairwise_evidence_geometry/E290_mrd_cache.pt`
-- **Single-modality test scans:** `test/` (`*.nii.gz`)
-- **Multi-modal test scans:** `test_multimodal/` (`case_XX_*/` containing `*_FLAIR.nii.gz`, `*_T1ce.nii.gz`, `*_T2w.nii.gz`)
-- **Ground truth masks (for comparison/testing):** `ground_truth_reference/*.nii.gz`
+- **Model checkpoint:** `experiments/exp_e12_eggo_m/e131/runs/E131_v5control_seed0/checkpoints/best.pth` (`67.4 MB`)
+- **MRD readout cache:** `novelty/pairwise_evidence_geometry/E290_mrd_cache.pt` (`3.8 KB`)
+- **Single-modality test scans (`test/`):** 18 `*_T1ce.nii.gz` files
+- **Multi-modal test scans (`test_multimodal/`):** 18 case folders, each containing `<case>_FLAIR.nii.gz`, `<case>_T1ce.nii.gz`, and `<case>_T2w.nii.gz`
+- **Ground truth masks (`ground_truth_reference/`):** 18 `*_GROUND_TRUTH.nii.gz` files (the PNGs, JSON, and benchmark report are already in GitHub)
+
+<details>
+<summary>Exact Google Drive Backup File Inventory (click to expand)</summary>
+
+**Model Weights & Cache:**
+- `experiments/exp_e12_eggo_m/e131/runs/E131_v5control_seed0/checkpoints/best.pth`
+- `novelty/pairwise_evidence_geometry/E290_mrd_cache.pt`
+
+**18 Curated Cases (present in `test/<case>_T1ce.nii.gz`, `test_multimodal/<case>/{<case>_FLAIR.nii.gz, <case>_T1ce.nii.gz, <case>_T2w.nii.gz}`, and `ground_truth_reference/<case>_GROUND_TRUTH.nii.gz`):**
+1. `case_01_BraTS-GLI-00404-000_hyper_enhancing_satellites`
+2. `case_02_BraTS-GLI-00444-000_hyper_enhancing_multilobular`
+3. `case_03_BraTS-GLI-00210-000_hyper_enhancing_focal`
+4. `case_04_BraTS-GLI-00366-000_cavitary_necrotic_massive`
+5. `case_05_BraTS-GLI-00134-000_cavitary_necrotic_central`
+6. `case_06_BraTS-GLI-01021-000_cavitary_necrotic_glioblastoma`
+7. `case_07_BraTS-GLI-00017-001_infiltrative_non_enhancing`
+8. `case_08_BraTS-GLI-00048-001_infiltrative_low_grade_edema`
+9. `case_09_BraTS-GLI-00412-000_infiltrative_trace_enhancing`
+10. `case_10_BraTS-GLI-00285-000_small_focal_early`
+11. `case_11_BraTS-GLI-00380-000_small_focal_minimal_edema`
+12. `case_12_BraTS-GLI-00299-000_small_focal_peripheral`
+13. `case_13_BraTS-GLI-00060-000_massive_hemispheric_edema`
+14. `case_14_BraTS-GLI-00095-001_massive_bilateral_extension`
+15. `case_15_BraTS-GLI-00000-000_benchmark_standard_glioma`
+16. `case_16_BraTS-GLI-00002-000_benchmark_moderate_core`
+17. `case_17_BraTS-GLI-00003-000_benchmark_deep_frontal`
+18. `case_18_BraTS-GLI-00005-000_benchmark_parietal_lesion`
+
+</details>
 
 ### 4. Run the Web Application
 ```bat
