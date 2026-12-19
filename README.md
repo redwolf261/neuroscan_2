@@ -1,3 +1,160 @@
+<div align="center">
+
+# 🧠 NeuroScan 3D
+## Clinical 3D Brain Tumor Segmentation &amp; Marginal Recovery Decomposition (MRD)
+
+<img src="ground_truth_reference/case_01_BraTS-GLI-00404-000_hyper_enhancing_satellites_slice_93.png" alt="NeuroScan 3D BraTS segmentation vs ground truth comparison" width="900" />
+
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![PyTorch CUDA AMP](https://img.shields.io/badge/PyTorch-CUDA%20AMP-red.svg)](https://pytorch.org/)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
+[![BraTS 2023](https://img.shields.io/badge/Dataset-BraTS%202023%20GLI-purple.svg)](https://www.synapse.org/brats)
+
+**Full-Resolution 3D Multimodal MRI Segmentation (`ET` · `TC` · `WT`) with Evidential Uncertainty &amp; Preregistered Small-Lesion Recovery**
+
+[Highlights](#-highlights) • [Architecture](#-architecture) • [Performance](#-performance-metrics) • [Research Rigor](#-research-rigor--falsification) • [Evolution](#-evolution-from-neuroscan-v1) • [Setup &amp; Docs](#neuroscan-3d)
+
+</div>
+
+---
+
+## 📋 Table of Contents
+
+- [Overview &amp; Highlights](#-overview--highlights)
+- [Key Technical Features](#-key-technical-features)
+- [Architecture](#-architecture)
+- [Performance Metrics](#-performance-metrics)
+- [Research Rigor &amp; Falsification](#-research-rigor--falsification)
+- [Evolution from NeuroScan v1](#-evolution-from-neuroscan-v1)
+- [Original Technical Reference &amp; Local Setup](#neuroscan-3d)
+
+---
+
+## 🎯 Overview &amp; Highlights
+
+**NeuroScan 3D** is an end-to-end medical imaging research and clinical inference system for **3D volumetric brain tumor segmentation** on **BraTS 2023 GLI** (multimodal `T1c`, `T1n`, `T2f`, `T2w` NIfTI scans). It replaces 2.5D center-slice pipelines with native `128×128×128` sliding-window 3D inference (`UNet3D_v5` + `AttentionGate3D` + deep supervision) and introduces **Marginal Recovery Decomposition (MRD)** to recover small missed Enhancing Tumor (`G1`, `<200` voxels) satellites.
+
+### 🌟 Highlights
+
+- **0.9119 WT · 0.8481 TC · 0.8191 ET Dice** on BraTS 2023 GLI validation (`n=125`, `UNet3D_v5`)
+- **18/18 (100%) Detection &amp; 17/18 (94.4%) Classification Accuracy** on the curated multimodal clinical API benchmark (`WT Dice = 0.9326`)
+- **+16.67% Small-Lesion (`G1`) Recovery** (`27/162` vs. `0/162` baseline) with lower boundary error (`HD95: 3.44 → 3.09`) on locked test (`E293`)
+- **Statistically Significant External Generalization** on **BraTS-SSA**: **+0.0217 ET Dice** (`p = 6.14 × 10⁻⁸`) and `13.21%` `G1` recovery (`7/53`)
+- **Real-Time GPU Inference**: **1.38–1.78s** per full 3D multimodal volume via FastAPI + PyTorch CUDA AMP (`0.40–0.61s` single-modality)
+- **Falsification-First Science**: 4 competing geometric hypotheses (`E186.1`, `E204–E215`) were rigorously tested and killed before freezing MRD
+
+---
+
+## ✨ Key Technical Features
+
+### 🔬 Deep Learning &amp; Research
+- **Full 3D Multimodal Processing**: Processes 4-channel brain MRI (`t1c`, `t1n`, `t2f`, `t2w`) with brain-only nonzero z-score normalization and `128³` Hanning-blended sliding windows (`stride=80`).
+- **UNet3D_v5 Architecture**: Combines `AttentionGate3D` on the `enc1` skip connection, non-detached deep supervision (`aux_head2`, `aux_head3`), a detached `boundary_head`, and dual segmentation / evidential Beta uncertainty heads.
+- **Marginal Recovery Decomposition (MRD)**: Fits a linear readout `R_φ(x)` directly on frozen 32-dim `dec1` features using an odds-normalized residual target `T_MRD(y, p) = clip((y − p) / (1 − p + ε), 0, 1)` to recover missed small `ET` lesions without distorting large-lesion predictions.
+- **Hybrid Evidential Loss**: Combines `FocalTverskyLoss` (`α=0.5, β=0.5, γ=4/3`) with `EvidentialBetaLoss` (expected BCE + KL penalty on wrong-class evidence).
+
+### ⚡ Production &amp; Clinical Engineering
+- **FastAPI + PyTorch CUDA AMP Backend**: Serves real-time inference, multi-planar PNG slices (`axial`, `coronal`, `sagittal`), and discrete multi-label `.nii.gz` exports.
+- **Interactive Clinical Frontend**: Drag-and-drop single- or multi-modal NIfTI upload, synchronized MRI vs. overlay viewer, live `AI Segmentation` / `Ground Truth Reference` toggle, and automatic Dice scoring.
+- **Automated End-to-End Verification**: Reproducible 18-case multimodal and single-modality API benchmark suites (`test_multimodal_all_cases.py`, `test_each_and_every_case.py`).
+
+---
+
+## 🏗️ Architecture
+
+### UNet3D_v5 + Marginal Recovery Decomposition (MRD)
+
+```text
+Input: 4-Channel BraTS 3D MRI (T1c, T1n, T2f, T2w)
+   ↓
+Brain-Only Nonzero Z-Score Normalization + 128×128×128 Sliding Window (stride=80, Hanning blend)
+   ↓
+┌──────────────────────────────────────────────────────────┐
+│  3D U-Net Encoder (32 → 64 → 128 → 256 Bottleneck)       │
+│  - Conv3d + BatchNorm3d + ReLU blocks                    │
+│  - AttentionGate3D (gate=bottleneck, skip=enc1)          │
+└──────────────────────────────────────────────────────────┘
+   ↓
+┌──────────────────────────────────────────────────────────┐
+│  3D Decoder + Multi-Task Heads                           │
+│  - ConvTranspose3d upsampling (128 → 64 → 32 dec1)       │
+│  - Deep supervision: aux_head3 (dec3), aux_head2 (dec2)  │
+│  - Detached boundary_head + Evidential Beta head (α, β)  │
+└──────────────────────────────────────────────────────────┘
+   ↓
+┌──────────────────────────────────────────────────────────┐
+│  Marginal Recovery Decomposition (MRD Readout)           │
+│  - Frozen 32-dim dec1 features → linear readout R_φ(x)   │
+│  - Target: T_MRD = clip((y - p) / (1 - p + ε), 0, 1)     │
+│  - Independent recovery channel for small G1 lesions     │
+└──────────────────────────────────────────────────────────┘
+   ↓
+Output: 3D ET / TC / WT Segmentation + Uncertainty + .nii.gz Export
+```
+
+---
+
+## 📈 Performance Metrics
+
+### 1. BraTS 2023 GLI Validation (`E130`, `n=125` subjects)
+
+| Sub-region | Mean Dice | Clinical Meaning |
+| :--- | :---: | :--- |
+| **Whole Tumor (WT)** | **0.9119** | `{1, 2, 3}` — Complete edema + core extent |
+| **Tumor Core (TC)** | **0.8481** | `{1, 3}` — Necrotic + enhancing core |
+| **Enhancing Tumor (ET)** | **0.8191** | `{3}` — Active contrast-enhancing tumor |
+
+### 2. Locked Test &amp; External Generalization
+
+| Evaluation Suite | Model / Method | ET Mean Dice | Global Pooled Dice | Mean HD95 | G1 Small-Lesion Recovery |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **BraTS Locked Test (`E293`, `n=125`)** | `B0` Production Base | 0.8161 | 0.8828 | 3.4443 | `0 / 162` (0.00%) |
+| **BraTS Locked Test (`E293`, `n=125`)** | **`B2` Hierarchical Core** | **0.8227** | **0.8877** | 3.2098 | `20 / 162` (12.35%, `0.0` FP/subj) |
+| **BraTS Locked Test (`E293`, `n=125`)** | **`B3` Integrated (MRD)** | 0.8224 | 0.8874 | **3.0880** | **`27 / 162` (16.67%)** |
+| **BraTS-SSA External (`53` G1 lesions)** | `B0` Production Base | 0.7536 | 0.8198 | — | `0 / 53` (0.00%) |
+| **BraTS-SSA External (`53` G1 lesions)** | **`B3` Calib + MRD** | **0.7753 (+0.0217)** | **0.8388** | — | **`7 / 53` (13.21%)** |
+
+> **Statistical Significance (BraTS-SSA):** `+0.0217` ET Dice gain over `B0`, `p = 6.14 × 10⁻⁸`.  
+> **Ensemble Audit (`E294`, `n=125`, `1,576` G1 components):** Single best (`B1`: 3-class mean Dice `0.8588`, `39.66%` G1 recovery) outperformed the 5-seed ensemble (`B4`: `0.8483`, `31.92%`).
+
+### 3. Curated 18-Case End-to-End Web API Benchmark
+
+| Mode | Detection Acc. | Classification Acc. | ET Dice | TC Dice | WT Dice | Latency (post-warmup) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Multi-Modal (`FLAIR + T1ce + T2w`)** | **18/18 (100%)** | **17/18 (94.4%)** | **0.6078\*** | **0.6522\*** | **0.9326** | **1.38–1.78 s** |
+| **Single-Modality (`T1ce` only)** | 17/18 (94.4%) | — | 0.4994 | 0.4920 | 0.2782 | 0.40–0.61 s |
+
+<sub>*Cases 07–09 are non-enhancing / trace LGG (`gt_et_cm3 ≤ 0.02`), contributing `0.0` ET/TC Dice while maintaining `0.9220–0.9327` WT Dice.</sub>
+
+---
+
+## 🔬 Research Rigor &amp; Falsification
+
+Rather than cherry-picking positive results, every candidate mechanism in `novelty/pairwise_evidence_geometry/` was evaluated against **preregistered falsification and reactivity controls**:
+
+| Hypothesis / Branch | Outcome | Key Finding |
+| :--- | :---: | :--- |
+| Spatial Permutation (`E186.1`) | ❌ Killed | Failed preregistered reactivity control |
+| Hamiltonian / SPA Curvature (`E204–E207`) | ❌ Killed | Curvature signal did not generalize beyond noise |
+| HRS-Lite Proposal (`E211–E212`) | ❌ Killed | No selective gain on missed `G1` lesions |
+| Relative Evidence Readout (`E213–E215`) | ❌ Killed | Redundant with base probability calibration |
+| Algebraic `p + (1−p)R_φ` Fusion (`E282`) | ❌ Falsified | Collapsed `G1` recovery to `0.0%` at FP budgets 100/500/1000 |
+| **MRD Linear Readout (`E281–E293`)** | ✅ **Validated** | `16.67%` `G1` recovery on locked test &amp; `13.21%` on BraTS-SSA |
+
+---
+
+## 🔄 Evolution from NeuroScan v1
+
+| Dimension | NeuroScan v1 (`legacy/`, 2.5D MS) | **NeuroScan 3D (`neuroscan_2`)** |
+| :--- | :--- | :--- |
+| **Task / Dataset** | Pediatric MS (`PediMS`, 45 patients) | Brain Tumor (`BraTS 2023 GLI` + `BraTS-SSA`) |
+| **Spatial Context** | Resampled `64³`, center-slice supervision | Native-res `128³` 3D sliding-window patches |
+| **Architecture** | `HybridMiniSwin2D5_CBAM` (`topk` selector) | `UNet3D_v5` (`AttentionGate3D` + Deep Supervision) |
+| **Key Novelty** | 2.5D MAE + Evidential Beta heads | **MRD** small-lesion recovery (`p = 6.14 × 10⁻⁸`) |
+| **Serving Stack** | Flask + React + Docker | **FastAPI + PyTorch CUDA AMP** + Single-File UI |
+
+---
+
 # NeuroScan 3D
 
 Clinical 3D brain tumor detection and multi-compartment segmentation suite built around **`UNet3D_v5`** with **Marginal Recovery Decomposition (MRD)**, a FastAPI CUDA inference backend, and an interactive web frontend.
